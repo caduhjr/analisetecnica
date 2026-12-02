@@ -17,7 +17,7 @@ input{flex:1;min-width:8rem}select{max-width:100%}
 .wrap{overflow-x:auto;background:var(--surface);border:1px solid var(--line);border-radius:10px}
 table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
 th,td{padding:.6rem .7rem;text-align:right;white-space:nowrap;border-bottom:1px solid var(--line)}
-th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td:nth-child(3){text-align:left}
+th:first-child,td:first-child,th:nth-child(2),td:nth-child(2){text-align:left}
 th{font-size:.85rem;font-weight:600;color:var(--mute);cursor:pointer;user-select:none}
 tr:last-child td{border-bottom:0}
 .id{display:flex;align-items:center;gap:.55rem}
@@ -52,6 +52,10 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 .dt td{padding:.45rem .3rem}
 .spark.up{color:var(--up)}.spark.down{color:var(--down)}
 .spark{margin:.5rem 0 0}
+.upt{color:var(--up);font-weight:600}.downt{color:var(--down);font-weight:600}
+.sqs{display:inline-flex;gap:3px;vertical-align:middle}
+.sqs i{display:block;width:12px;height:12px;border-radius:3px;background:var(--line)}
+.sqs .sqU{background:var(--up)}.sqs .sqD{background:var(--down)}
 </style>
 </head>
 <body>
@@ -86,8 +90,8 @@ const vol = v => v == null ? "–" : v >= 1e9 ? (v / 1e9).toLocaleString("pt-BR"
 const logo = r => r && r.logo ? `<img class="lg" src="${r.logo}" alt="" loading="lazy" onerror="this.style.visibility='hidden'">` : "";
 const dm = s => s.slice(8, 10) + "/" + s.slice(5, 7);
 
-$("head").innerHTML = `<th data-k="ticker">Ativo</th><th data-k="sector">Setor</th><th data-k="idx">Índice</th><th data-k="price">Preço</th><th data-k="volume">Volume</th>` +
-  MAS.map(m => `<th data-k="${m.k}">${m.label}</th>`).join("");
+$("head").innerHTML = `<th data-k="ticker">Ativo</th><th data-k="sector">Setor</th><th data-k="price">Preço</th><th data-k="change">Var. dia</th><th data-k="volume">Volume</th>` +
+  MAS.map(m => `<th data-k="${m.k}">${m.label}</th>`).join("") + `<th data-k="streak">Últimas 5 semanas</th>`;
 $("f").innerHTML += MAS.map(m =>
   `<option value="${m.k}-up">Preço acima da ${m.label}</option><option value="${m.k}-down">Preço abaixo da ${m.label}</option>`).join("");
 
@@ -99,6 +103,18 @@ function badge(r, m) {
 }
 
 const pct = v => v == null ? "–" : (v > 0 ? "+" : "") + v.toLocaleString("pt-BR", {maximumFractionDigits: 1}) + "%";
+
+const chg = v => v == null ? "–" : `<span class="${v > 0 ? "upt" : v < 0 ? "downt" : ""}">${(v > 0 ? "+" : "") + v.toLocaleString("pt-BR", {minimumFractionDigits: 2, maximumFractionDigits: 2})}%</span>`;
+function weekSq(r) {
+  const wk = r.wk || [], out = [];
+  for (let k = 5; k >= 1; k--) {
+    const i = wk.length - k;
+    if (i < 1) { out.push(`<i title="sem dados"></i>`); continue; }
+    const d = (wk[i] / wk[i - 1] - 1) * 100;
+    out.push(`<i class="${d > 0 ? "sqU" : d < 0 ? "sqD" : ""}" title="${pct(d)}"></i>`);
+  }
+  return `<span class="sqs">${out.join("")}</span>`;
+}
 
 function renderStreaks() {
   const d = data.filter(r => r.streak);
@@ -148,9 +164,9 @@ function render() {
   });
   $("rows").innerHTML = rows.length ? rows.map(r =>
     `<tr data-t="${r.ticker}"><td><div class="id">${logo(r)}<div class="t">${r.ticker}<span class="n">${r.name}</span></div></div></td>` +
-    `<td class="sec">${r.sector ?? "–"}</td><td class="sec">${r.idx || "–"}</td><td>${brl(r.price)}</td><td>${vol(r.volume)}</td>` +
-    MAS.map(m => `<td>${badge(r, m)}</td>`).join("") + `</tr>`
-  ).join("") : `<tr><td colspan="${MAS.length + 5}" class="na">Nenhum ativo encontrado. Ajuste a busca ou os filtros.</td></tr>`;
+    `<td class="sec">${r.sector ?? "–"}</td><td>${brl(r.price)}</td><td>${chg(r.change)}</td><td>${vol(r.volume)}</td>` +
+    MAS.map(m => `<td>${badge(r, m)}</td>`).join("") + `<td>${weekSq(r)}</td></tr>`
+  ).join("") : `<tr><td colspan="${MAS.length + 6}" class="na">Nenhum ativo encontrado. Ajuste a busca ou os filtros.</td></tr>`;
 }
 
 function renderChanges(j) {
