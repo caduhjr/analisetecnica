@@ -31,20 +31,44 @@ def fetch(ticker):
     raise RuntimeError("limite de requisições")
 
 
-def weekly_closes(closes):
-    """closes: {'AAAA-MM-DD': fechamento}. Retorna o último fechamento de cada semana ISO."""
+def weekly_series(closes):
+    """closes: {'AAAA-MM-DD': fechamento}. Retorna [((ano, semana), último fechamento da semana)]."""
     weeks = {}
     for d in sorted(closes):
         y, w, _ = datetime.strptime(d, "%Y-%m-%d").isocalendar()
         weeks[(y, w)] = closes[d]
-    return [weeks[k] for k in sorted(weeks)]
+    return sorted(weeks.items())
+
+
+def weekly_closes(closes):
+    return [c for _, c in weekly_series(closes)]
+
+
+def streak_info(closes, today):
+    """Sequência de semanas consecutivas de alta (+n) ou baixa (-n) no fechamento semanal.
+    A semana atual fica de fora enquanto ela não terminou (seg a sex)."""
+    series = weekly_series(closes)
+    d = datetime.strptime(today, "%Y-%m-%d")
+    if d.weekday() < 5 and series and series[-1][0] == tuple(d.isocalendar())[:2]:
+        series = series[:-1]
+    vals = [c for _, c in series]
+    n = sign = 0
+    for i in range(len(vals) - 1, 0, -1):
+        diff = vals[i] - vals[i - 1]
+        s = (diff > 0) - (diff < 0)
+        if s == 0 or (sign and s != sign):
+            break
+        sign = sign or s
+        n += 1
+    pct = round((vals[-1] / vals[-1 - n] - 1) * 100, 2) if n else None
+    return sign * n, pct, [round(v, 2) for v in vals[-8:]]
 
 
 def sma(vals, n):
     return round(mean(vals[-n:]), 2) if len(vals) >= n else None
 
 
-def build_row(ticker, sector, res, hist):
+def build_row(ticker, sector, idx, res, hist, today):
     for b in res.get("historicalDataPrice") or []:
         if b.get("close") is not None:
             day = datetime.fromtimestamp(b["date"], timezone.utc).strftime("%Y-%m-%d")
@@ -52,11 +76,13 @@ def build_row(ticker, sector, res, hist):
     closes = hist.get(ticker, {})
     daily = [closes[d] for d in sorted(closes)]
     weekly = weekly_closes(closes)
+    streak, streak_pct, wk = streak_info(closes, today)
     price = res.get("regularMarketPrice") or (daily[-1] if daily else None)
     return {
         "ticker": ticker,
         "name": res.get("shortName") or ticker,
         "sector": sector,
+        "idx": idx,
         "logo": res.get("logourl") or f"https://icons.brapi.dev/icons/{ticker}.svg",
         "price": price,
         "change": res.get("regularMarketChangePercent"),
@@ -65,6 +91,9 @@ def build_row(ticker, sector, res, hist):
         "d200": sma(daily, 200),
         "w14": sma(weekly, 14),
         "w20": sma(weekly, 20),
+        "streak": streak,
+        "streak_pct": streak_pct,
+        "wk": wk,
         "days": len(daily),
         "weeks": len(weekly),
     }
@@ -90,28 +119,29 @@ def main():
     items = []
     for line in open("tickers.txt"):
         if line.strip():
-            t, _, s = line.strip().partition(";")
-            items.append((t.strip(), s.strip() or "Outros"))
+            t, s, i = (line.strip().split(";") + ["", ""])[:3]
+            items.append((t.strip(), s.strip() or "Outros", i.strip()))
+    today = today_brt()
     hist = json.load(open(HIST)) if os.path.exists(HIST) else {}
     old = {}
     if os.path.exists(OUT):
         old = {r["ticker"]: r for r in json.load(open(OUT)).get("rows", [])}
+    today = today_brt()
     rows, errors = [], 0
-    for t, sector in items:
+    for t, sector, idx in items:
         try:
-            rows.append(build_row(t, sector, fetch(t), hist))
+            rows.append(build_row(t, sector, idx, fetch(t), hist, today))
         except Exception as e:  # mantém o dado anterior se falhar
             errors += 1
             print(f"{t}: {e}", file=sys.stderr)
             if t in old:
-                old[t]["sector"] = sector
+                old[t]["sector"], old[t]["idx"] = sector, idx
                 rows.append(old[t])
         time.sleep(0.3)
     if errors == len(items):
         sys.exit("Nenhum ticker atualizado. Confira o token.")
 
     # mudanças: compara com o último dia anterior guardado
-    today = today_brt()
     snaps = json.load(open(STATUS)) if os.path.exists(STATUS) else {}
     before = sorted(d for d in snaps if d < today)
     prev_date = before[-1] if before else None
