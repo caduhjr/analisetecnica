@@ -203,7 +203,7 @@ fetch("data/data.json", {cache: "no-store"}).then(r => r.json()).then(j => {
   $("s").innerHTML += [...new Set(data.map(r => r.sector).filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt"))
     .map(s => `<option>${s}</option>`).join("");
   $("upd").textContent = j.updated
-    ? "Atualizado em " + new Date(j.updated).toLocaleString("pt-BR", {dateStyle: "short", timeStyle: "short"})
+    ? "Atualizado em " + new Date(j.updated).toLocaleString("pt-BR", {dateStyle: "short", timeStyle: "short"}) + ((j.stale || []).length ? ` · ${j.stale.length} ativo(s) sem atualização` : "")
     : "Aguardando a primeira atualização.";
   renderChanges(j);
   renderStreaks();
