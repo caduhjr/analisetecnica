@@ -14,21 +14,28 @@ def today_brt():
     return datetime.now(timezone(timedelta(hours=-3))).strftime("%Y-%m-%d")
 
 
+class RateLimited(Exception):
+    pass
+
+
 def fetch(ticker):
     req = urllib.request.Request(
         URL.format(ticker, RANGE),
         headers={"Authorization": f"Bearer {TOKEN}", "User-Agent": "ibov-mm"},
     )
-    for _ in range(3):
+    for attempt in range(2):
         try:
             with urllib.request.urlopen(req, timeout=30) as r:
                 return json.load(r)["results"][0]
         except urllib.error.HTTPError as e:
             if e.code == 429:
-                time.sleep(int(e.headers.get("Retry-After", "30")))
-                continue
-            raise
-    raise RuntimeError("limite de requisições")
+                ra = e.headers.get("Retry-After", "")
+                if attempt == 0:  # uma única espera curta (máx. 20 s)
+                    time.sleep(min(int(ra), 20) if ra.isdigit() else 10)
+                    continue
+                raise RateLimited(f"HTTP 429 (limite de requisições, Retry-After={ra or '?'})")
+            body = e.read()[:200].decode("utf-8", "replace")
+            raise RuntimeError(f"HTTP {e.code}: {body}")
 
 
 def weekly_series(closes):
@@ -126,20 +133,27 @@ def main():
     old = {}
     if os.path.exists(OUT):
         old = {r["ticker"]: r for r in json.load(open(OUT)).get("rows", [])}
-    today = today_brt()
-    rows, errors = [], 0
+    rows, stale, limited = [], [], 0
+    t0 = time.time()
     for t, sector, idx in items:
-        try:
-            rows.append(build_row(t, sector, idx, fetch(t), hist, today))
-        except Exception as e:  # mantém o dado anterior se falhar
-            errors += 1
-            print(f"{t}: {e}", file=sys.stderr)
+        if limited >= 3 or time.time() - t0 > 900:  # desiste cedo: limite estourado ou 15 min
+            ok = False
+        else:
+            try:
+                rows.append(build_row(t, sector, idx, fetch(t), hist, today))
+                limited, ok = 0, True
+            except Exception as e:  # mantém o dado anterior se falhar
+                ok = False
+                limited = limited + 1 if isinstance(e, RateLimited) else 0
+                print(f"{t}: {e}", file=sys.stderr)
+            time.sleep(0.3)
+        if not ok:
+            stale.append(t)
             if t in old:
                 old[t]["sector"], old[t]["idx"] = sector, idx
                 rows.append(old[t])
-        time.sleep(0.3)
-    if errors == len(items):
-        sys.exit("Nenhum ticker atualizado. Confira o token.")
+    if len(stale) == len(items):
+        sys.exit("Nenhum ticker atualizado. Confira o token e o limite da brapi (veja os erros acima).")
 
     # mudanças: compara com o último dia anterior guardado
     snaps = json.load(open(STATUS)) if os.path.exists(STATUS) else {}
@@ -154,10 +168,10 @@ def main():
     json.dump(snaps, open(STATUS, "w"))
     json.dump(
         {"updated": datetime.now(timezone.utc).isoformat(), "rows": rows,
-         "changes": changes, "changes_from": prev_date, "changes_to": today},
+         "changes": changes, "changes_from": prev_date, "changes_to": today, "stale": stale},
         open(OUT, "w"), ensure_ascii=False,
     )
-    print(f"{len(rows)} ativos, {errors} erros, {len(changes)} mudanças")
+    print(f"{len(rows)} ativos, {len(stale)} sem atualização, {len(changes)} mudanças")
 
 
 if __name__ == "__main__":
